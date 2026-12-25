@@ -847,7 +847,7 @@ module big32_soc2 #(
                     if (v_queue_ready &&
                         (v_status[2] == 1'b1) &&
                         (v_notify_q ||
-                         (v_last_avail != v_avail_idx))) begin
+                         (v_last_avail[15:0] != v_avail_idx))) begin
                         v_notify_q <= 1'b0;
                         v_rd_addr <= v_drv_idx;
                         v_state <= V_RD_AVAIL;
@@ -1144,6 +1144,7 @@ module big32_soc2 #(
                         v_state <= V_IDLE;
                         v_used_idx <= 32'b0;
                         v_last_avail <= 32'b0;
+                        v_avail_idx <= 32'b0;
                     end
                 end
                 32'h080: v_desc_lo <= d;

@@ -7,9 +7,10 @@
 A 32-bit RISC-V CPU built from scratch in Verilog: a pipelined RV32IMA core
 with a single-cycle sibling, a Python behavioural model that runs the same
 programs, a two-pass assembler, a small supervisor kernel — and, in
-simulation, a Linux 6.6.52 boot to a working shell.
+simulation, a Linux 6.6.52 boot to a working shell, with the kernel itself
+loaded from disk by the bootloader (Step 34).
 
-Status as of 9 November 2026. Simulation only, throughout: Icarus Verilog
+Status as of 25 December 2026. Simulation only, throughout: Icarus Verilog
 12.0. Not silicon, not production-ready.
 
 ## At a glance
@@ -37,6 +38,9 @@ Status as of 9 November 2026. Simulation only, throughout: Icarus Verilog
 | 5 | SoC2 platform: SBI firmware, device tree, PLIC, 16550 UART, 64-bit CLINT, virtio-blk, TLB, A/D bits | Done |
 | 5 | Linux 6.6.52 boots to a working shell (skip-jent config) | Proven — Step 26 |
 | 5 | Same boot, full unmodified kernel config | Proven — Steps 29–31 |
+| 5 | Shell answers 7 of 7 typed commands (`echo hello` included) | Proven — Step 32 |
+| 5 | Bootloader sector loop loads multi-megabyte images from disk | Proven — Step 33 |
+| 5 | Full boot with the kernel loaded by the bootloader from disk | Proven — Step 34 |
 
 ## Verified result: Linux boots to a shell
 
@@ -53,14 +57,18 @@ into a working shell. The full step-by-step record is in
 | 29 | 8–9 Nov 2026 | 250M → 470M | Full unmodified config: jitterentropy (`jent_mod_init`, 1,124 SHA3 rounds) finished after a soft-lockup warning, serial console `ttyS0` enabled, virtio-blk detected `[vda] 2048 512-byte blocks`. 22 segments, 11h 50m wall. |
 | 30 | 9 Nov 2026 | 470M → 520M | Full config: ext4 root mounted readonly, `Run /init as init process`, PID 1 up, `big32#` prompt. 5 segments, 2h 38m wall. 520M checkpoint banked. |
 | 31 | 9 Nov 2026 | 520M → 530M | Full config: 5 of 6 typed commands answered — `ls`, `cat /hello.txt`, `uname` (`Linux 6.6.52 riscv32`), `pwd` (`/`), `echo done`. `echo hello` lost its first two bytes at feed start (startup transient, mechanism unconfirmed; the same `echo` works later in the run). |
+| 32 | 14 Nov 2026 | 530M → 540M | Full config, sacrificial lead-in command: 7 of 7 typed commands answered, `echo hello` → `hello`. The Step 31 loss was a one-time startup transient, not a shell defect. 540M checkpoint banked. |
+| 33 | 14 Nov 2026 | — | Bootloader sector loop: header-sector format + per-sector virtio reads. 4 MiB pattern image loaded — 8,192 sectors, all 1,048,576 payload words checked, zero mismatches. Found and fixed a stale `ret_path` in the bootloader's embedded SBI handler. |
+| 34 | 14 Nov – 25 Dec 2026 | 0 → 580M | Full boot with the kernel loaded by the bootloader from disk (no `+KIMGBIN`). Two failed attempts diagnosed and fixed (trap delegation for misaligned accesses; virtio used-index wrap + node-less clock driver hang). Fixed boot: bfq 40.4s, console [ttyS0] 46.1s, virtio `[vda]` 46.8s, VFS root mounted 52.1s, `Run /init` 52.4s, `big32#` prompt at 580M cycles. Zero panic, `HALTED: 0`. No command typed at this prompt yet. |
 
 ![Linux boot progress on big32](docs/boot-progress.png)
 
 *Checkpoint cycles reached at each boot step (Linux 6.6.52, full unmodified
 config, Nov 2026). Data: the boot-results table above — Step 26: 230M,
-Step 29: 470M, Step 30: 520M, Step 31: 530M.*
+Step 29: 470M, Step 30: 520M, Step 31: 530M. Steps 32–34 (540M, pattern
+load, 580M) are in the table; the chart predates them.*
 
-Two configurations are proven:
+Three boot paths are proven:
 
 - **Skip-jent config (Step 26, 6 Nov 2026).** The boot was resumed from a
   210M-cycle checkpoint and the shell was driven at 225M cycles. In order:
@@ -68,26 +76,46 @@ Two configurations are proven:
   `echo hello` → `hello`; `cat /hello.txt` → `Hello from the big32 root
   filesystem.` Bare `ls`, `uname`, and `pwd` also work. Zero "cannot open
   directory", zero "Kernel panic", zero "Oops" in the log.
-- **Full unmodified kernel config (Steps 29–31, 8–9 Nov 2026).** The stock
+- **Full unmodified kernel config (Steps 29–32, 8–14 Nov 2026).** The stock
   kernel used to stall in `jent_mod_init` (jitterentropy initialisation,
   1,124 rounds of SHA3). Step 29 ground it 250M → 470M cycles: jent
   finished, the serial console was enabled, and virtio-blk found the disk
   (`[vda]`). Step 30 ground it 470M → 520M: VFS mounted root (ext4,
   readonly), `Run /init as init process`, PID 1 up, and the `big32#`
   prompt — with nothing blacklisted. Step 31 typed commands at that prompt
-  and 5 of 6 answered: `ls`, `cat /hello.txt`, `uname`
-  (`Linux 6.6.52 riscv32`), `pwd` (`/`), `echo done`. `echo hello` did not:
-  the first two feed bytes were lost at feed start, a startup transient,
-  mechanism unconfirmed (the same `echo` works later in the run). The 530M
-  checkpoint is banked as the resume point.
+  and 5 of 6 answered; `echo hello` lost its first two feed bytes at feed
+  start. Step 32 re-ran from the banked 530M checkpoint with a sacrificial
+  lead-in and all 7 commands answered, `echo hello` included — the loss
+  was a one-time startup transient, mechanism unconfirmed, once in two
+  runs. The 540M checkpoint is banked as the resume point.
+- **Kernel loaded by the bootloader from disk (Steps 33–34, 14 Nov –
+  25 Dec 2026).** Until Step 33 the kernel Image reached RAM through a
+  testbench shortcut (`+KIMGBIN`); the bootloader could load only 2
+  sectors. Step 33 gave it a header-sector format and a sector loop,
+  proven on a 4 MiB pattern image (8,192 sectors, every payload word
+  checked). Step 34 booted Linux that way and took three attempts: the
+  first stalled at 0.52s because the bootloader delegated misaligned
+  accesses to a kernel with no emulation for them (fixed by delegating
+  like the real firmware and porting the emulation in); the second hung
+  in an initcall for a clock driver with no device-tree node, while the
+  virtio device — left mid-transaction by the bootloader's 67,192 sector
+  reads, past its 16-bit used-index wrap — re-processed the last sector
+  forever (fixed with a 16-bit compare, a device reset that clears the
+  index, a bootloader quiesce before handoff, and the node-less drivers
+  disabled). The fixed boot reached a healthy 500M-cycle cap on 23 Nov,
+  then, extended, the `big32#` prompt at 580M cycles on 25 Dec 2026:
+  VFS root mounted at kernel 52.1s, `Run /init` at 52.4s, zero panic.
+  No command has been typed at this prompt yet; the shell is the same one
+  proven in Steps 26 and 32.
 
 ### Why the boot is slow
 
 Icarus simulates at roughly 36 minutes per 10M cycles at the grind's pace,
-so the full-config boot (170M → 530M cycles) took days of wall time in
-10M-cycle checkpointed segments. That is the simulator, not the CPU — a
+so the full-config boot (170M → 540M cycles) and the bootloader boot
+(0 → 580M cycles) each took days of wall time in checkpointed segments
+(10M cycles, 5M in Step 34). That is the simulator, not the CPU — a
 faster simulator or an FPGA is on the roadmap. Checkpoints are banked every
-10M cycles so a VM reboot costs only the partial segment, never the run.
+segment so a VM reboot costs only the partial segment, never the run.
 
 ## The core
 
@@ -358,14 +386,15 @@ the pipelined core are still open.
 | Path | Contents |
 |---|---|
 | `src/` | Verilog: single-cycle core, pipelined core, SoC tops (Phases 2–5) |
-| `tools/` | Assembler, Python model, random testers, per-phase checkers, kernel/SBI/image builders, checkpoint boot runners |
+| `tools/` | Assembler, Python model, random testers, per-phase checkers, kernel/SBI/image builders, boot-disk builder, checkpoint boot runners |
 | `sim/` | Testbenches, including the checkpoint boot testbenches |
 | `programs/` | Directed test programs (`.s` with assembled `.hex`), the kernel, the Qasida demo, `rand_*` differential-test programs |
 | `os_programs/` | SBI firmware, device tree, bootloader, S-mode kernel, user program |
 | `soc_programs/`, `soc2_programs/` | Phase 2–3 and Phase 5 SoC test programs |
 | `soc2_hex/` | Phase 5 hex images: SBI firmware, device trees, root-filesystem disk image |
 | `rootfs/` | Root filesystem: `init.asm` (the shell), `mkelf.py`, `rootfs.img` (1 MiB ext4), `hello.txt`, RX feed files |
-| `LINUX_BOOT.md` | Full Linux boot record, Steps 1–31 |
+| `docs/` | README visuals (boot-progress chart) |
+| `LINUX_BOOT.md` | Full Linux boot record, Steps 1–34 |
 | `OS_BOOT.md`, `PIPELINE.md`, `PRIVILEGE_MMU.md` | Phase 4, Phase 1, and Phases 2–3 design docs |
 
 ## Run it
@@ -402,9 +431,12 @@ things that cannot live here:
 
 - **The kernel Image is not in the repo.** The boot used a Linux 6.6.52
   rv32 Image, built trimmed (no C/FPU/SMP) per the config in
-  [`LINUX_BOOT.md`](LINUX_BOOT.md). Build it, point the testbench at it
-  with `+KIMGBIN`, and the firmware, device tree, disk image, and shell in
-  this repo do the rest.
+  [`LINUX_BOOT.md`](LINUX_BOOT.md). Build it, pack it into a boot disk
+  with `tools/mk_bootload_disk.py` (header sector + Image + rootfs; the
+  35MB `kboot_disk.bin` that booted is not in the repo either — its md5
+  is recorded in [`LINUX_BOOT.md`](LINUX_BOOT.md)), and the bootloader,
+  device tree, and shell in this repo do the rest. The older `+KIMGBIN`
+  testbench shortcut still works for the pre-Step-34 boots.
 - **No checkpoints, no compiled testbenches, no run logs.** The `ckpt_*`
   checkpoint sets (~15G), the 2.1G kernel build tree, the `.vvp` binaries,
   and the `kernel/*.log` run logs are not in the repo. The boot is
@@ -414,10 +446,11 @@ things that cannot live here:
   plusargs documented in [`LINUX_BOOT.md`](LINUX_BOOT.md) — or run the
   checkpoint runners in `tools/` against your own checkpoint sets.
 
-What is in the repo, and enough to rebuild the boot: SBI firmware, device
-trees (full-config and skip-jent), `kboot_fw.hex`, `rootfs_disk.hex`,
-`rootfs.img` with the shell, and the full step-by-step record in
-[`LINUX_BOOT.md`](LINUX_BOOT.md). The boot is slow in Icarus (~36 minutes
+What is in the repo, and enough to rebuild the boot: SBI firmware, the
+bootloader with its sector loop, device trees (full-config and
+skip-jent), `kboot_fw.hex`, `boot.hex`, `rootfs_disk.hex`, `rootfs.img`
+with the shell, the boot-disk builder and runners in `tools/`, and the
+full step-by-step record in [`LINUX_BOOT.md`](LINUX_BOOT.md). The boot is slow in Icarus (~36 minutes
 per 10M cycles at the grind's pace) — that is the simulator, not the CPU; a
 faster simulator or an FPGA is on the roadmap below.
 
@@ -429,16 +462,18 @@ Sv32 MMU, unified memory (Phases 2–3), M-firmware + S-kernel + U user
 program (Phase 4), SBI firmware + device tree + PLIC + 16550 UART + 64-bit
 timer + virtio block + bootloader + TLB/A-D/misaligned gaps (Phase 5),
 RV32 Linux kernel built and booted in simulation (Phase 5), root filesystem
-with an init, and the shell proven (Steps 22–26, full config Steps 29–31).
+with an init, the shell proven (Steps 22–26, full config Steps 29–32),
+and the full boot with the kernel loaded by the bootloader from disk
+(Steps 33–34, prompt at 580M cycles).
 
 Still missing, in order:
 
-1. **A bootloader sector loop for multi-megabyte images.** The bootloader
-   loads only 2 sectors (1024 bytes); the kernel Image is currently loaded
-   through the testbench (`+KIMGBIN`) as a documented shortcut.
+1. ~~A bootloader sector loop for multi-megabyte images.~~ — done,
+   Steps 33–34: header-sector format + sector loop, then the full boot
+   off the disk to the prompt. No `+KIMGBIN` shortcut.
 2. **A faster simulator or an FPGA.** Icarus at ~36 minutes per 10M cycles
    cannot boot Linux end-to-end in a session; every long boot is
-   checkpointed in 10M-cycle segments.
+   checkpointed in segments (10M cycles, 5M in Step 34).
 3. **A network device.** Virtio-net, or any NIC — the platform has block
    and serial only.
 4. **FPU / PMP.** No floating-point unit, no physical memory protection.

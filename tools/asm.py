@@ -279,6 +279,18 @@ def assemble(text):
             words.append(0x30200073)
             pc += 4
             continue
+        if mnem in ("fence", "fence.i", "wfi", "sfence.vma"):
+            # Top-500 #81: asm("fence") etc. need assembler
+            # encodings (bare forms only — operands are not
+            # supported in v1). fence = pred/succ iorw, fm 0000;
+            # fence.i = 0x0000100F; wfi = funct12 0x105 SYSTEM;
+            # sfence.vma = funct7 0x12, rs1 = rs2 = x0 (flush all).
+            if ops:
+                raise ValueError(f"{mnem} takes no operands in v1")
+            words.append({"fence": 0x0FF0000F, "fence.i": 0x0000100F,
+                          "wfi": 0x10500073, "sfence.vma": 0x12000073}[mnem])
+            pc += 4
+            continue
         if mnem in R_OPS:
             op, f3, f7 = R_OPS[mnem]
             w = enc_r(op, f3, f7, reg(ops[0]), reg(ops[1]), reg(ops[2]))

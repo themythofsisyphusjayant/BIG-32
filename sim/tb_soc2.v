@@ -20,13 +20,17 @@
 //   vvp sim/tb_soc2.vvp +HEX=soc2_hex/plic.hex
 `timescale 1ns/1ps
 
-module tb_soc2 #(parameter TB_MEM_BYTES = 1048576);
+module tb_soc2 #(parameter TB_MEM_BYTES = 1048576,
+                 parameter TB_DISK_BYTES = 1048576);
     // TB_MEM_BYTES: RAM size for this run. Override on
     // the iverilog command line for the kernel attempt:
     //   -Ptb_soc2.TB_MEM_BYTES=67108864   (64 MiB)
     // (-P only overrides TOP-module parameters in Icarus,
     // so the size lives here and is passed down to dut;
     // -Ptb_soc2.dut.MEM_BYTES does NOT work.)
+    // TB_DISK_BYTES: virtio disk size, same pattern
+    // (Step 33: the multi-megabyte bootloader test needs
+    // a disk larger than the 1 MiB default).
     reg clk = 0;
     reg rst_n = 0;
     wire halted;
@@ -38,7 +42,8 @@ module tb_soc2 #(parameter TB_MEM_BYTES = 1048576);
     reg [7:0] rx2_data = 0;
     reg rx2_valid = 0;
 
-    big32_soc2 #(.MEM_BYTES(TB_MEM_BYTES)) dut (
+    big32_soc2 #(.MEM_BYTES(TB_MEM_BYTES),
+                 .DISK_BYTES(TB_DISK_BYTES)) dut (
         .clk(clk), .rst_n(rst_n), .halted(halted),
         .uart_tx(uart_tx), .uart_tx_valid(uart_tx_valid),
         .ext_irq(ext_irq), .rx_data(rx_data), .rx_valid(rx_valid),
@@ -64,7 +69,9 @@ module tb_soc2 #(parameter TB_MEM_BYTES = 1048576);
     reg [7:0] rx2bytes [0:255];
     reg [7:0] dtbbytes [0:65535];
     reg [31:0] img [0:262143];
-    reg [31:0] dimg [0:262143];
+    reg [31:0] dimg [0:2097151];  // Step 33: 8 MiB disk max
+    // (the 4 MiB pattern disk is 8193 sectors = 1048704
+    // words: 4 MiB payload + the 128-word header sector)
     reg [31:0] kimgoff;
     reg [8*256-1:0] kimgbinfile;
     reg [31:0] kbinw_arr [0:1048575];
@@ -115,9 +122,9 @@ module tb_soc2 #(parameter TB_MEM_BYTES = 1048576);
         end
         if ($value$plusargs("DISKHEX=%s", diskfile)) begin
             $readmemh(diskfile, dimg);
-            for (i = 0; i < 262144; i = i + 1) begin
+            for (i = 0; i < 2097152; i = i + 1) begin
                 if (dimg[i] === 32'hxxxxxxxx)
-                    i = 262144;
+                    i = 2097152;
                 else begin
                     dut.disk[i*4] = dimg[i][7:0];
                     dut.disk[i*4+1] = dimg[i][15:8];

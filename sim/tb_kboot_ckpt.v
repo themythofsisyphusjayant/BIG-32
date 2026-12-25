@@ -21,6 +21,13 @@
 //                   TX pulse is emitted (16550 or legacy): used
 //                   to prove the checkpoint-boundary TX byte is
 //                   printed exactly once, never lost/duplicated.
+//   +DISKBIN=...    binary disk image, loaded with $fread into
+//                   dut.disk (Step 34: 35 MB in seconds, where
+//                   $readmemh of the hex text took ~45 min).
+//   +NODISKCKPT     do not write/read ckpt_<N>.disk (Step 34:
+//                   the disk is reloaded from +DISKBIN on every
+//                   start and the guest never writes it, so the
+//                   35 MB hex dump per checkpoint is pure cost).
 //   +RESUME=...    cycle number of the checkpoint to resume from:
 //                   reads CKPTDIR/ckpt_<N>.hdr/.ram/.disk/.vram/
 //                   .pix, overlays them on the freshly loaded
@@ -35,7 +42,9 @@
 //                   task-local temps excluded: they are
 //                   recomputed every cycle, never state).
 //   ckpt_<N>.ram   dut.memw via $writememh (64 MiB, ~165 MB hex).
-//   ckpt_<N>.disk  dut.disk via $writemh (1 MiB).
+//   ckpt_<N>.disk  dut.disk via $writemh (1 MiB; skipped with
+//                   +NODISKCKPT, Step 34: disk reloaded from
+//                   +DISKBIN instead).
 //   ckpt_<N>.vram  dut.vramw, ckpt_<N>.pix dut.pixw (small).
 // What is NOT in a checkpoint (see LINUX_BOOT.md for the full
 // list): the testbench clock phase (resume restarts clk at 0,
@@ -47,7 +56,8 @@
 // code lives in this testbench.
 `timescale 1ns/1ps
 
-module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
+module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576,
+                      parameter TB_DISK_BYTES = 1048576);
     reg clk = 0;
     reg run_clk = 0;
     reg rst_n = 0;
@@ -60,7 +70,7 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
     reg [7:0] rx2_data = 0;
     reg rx2_valid = 0;
 
-    big32_soc2 #(.MEM_BYTES(TB_MEM_BYTES)) dut (
+    big32_soc2 #(.MEM_BYTES(TB_MEM_BYTES), .DISK_BYTES(TB_DISK_BYTES)) dut (
         .clk(clk), .rst_n(rst_n), .halted(halted),
         .uart_tx(uart_tx), .uart_tx_valid(uart_tx_valid),
         .ext_irq(ext_irq), .rx_data(rx_data), .rx_valid(rx_valid),
@@ -86,6 +96,7 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
     integer ckptonvstate, ckptontx, trig_fired;
     reg [8*256-1:0] hexfile;
     reg [8*256-1:0] diskfile;
+    reg [8*256-1:0] diskbinfile;
     reg [8*256-1:0] dtbfile;
     reg [8*256-1:0] rx2file;
     reg [8*256-1:0] ckptdir;
@@ -99,6 +110,9 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
     reg [31:0] kbinw_arr [0:1048575];
     integer kbinfd, kbincnt, kbinj, kbinn;
     integer fd, code, ndtb;
+    integer dbinfd, dbinn, dbinbase, dbinj;
+    integer nodiskckpt;
+    reg [7:0] dbin_arr [0:1048575];
     reg [7:0] bval;
     reg [31:0] tmp32;
     reg tmp1;
@@ -383,8 +397,13 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
             end
             $sformat(ckptpath, "%0s/ckpt_%0d.ram", ckptdir, cyc);
             $writememh(ckptpath, dut.memw);
+            // Step 34: with +NODISKCKPT the disk is not dumped
+            // (35 MB hex per checkpoint); it is reloaded from
+            // +DISKBIN on every start, and the guest never
+            // writes it (bootloader reads only, kernel mounts
+            // root readonly), so the fresh load is identical.
             $sformat(ckptpath, "%0s/ckpt_%0d.disk", ckptdir, cyc);
-            $writememh(ckptpath, dut.disk);
+            if (!nodiskckpt) $writememh(ckptpath, dut.disk);
             $sformat(ckptpath, "%0s/ckpt_%0d.vram", ckptdir, cyc);
             $writememh(ckptpath, dut.vramw);
             $sformat(ckptpath, "%0s/ckpt_%0d.pix", ckptdir, cyc);
@@ -690,7 +709,7 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
             $sformat(ckptpath, "%0s/ckpt_%0d.ram", ckptdir, cyc);
             $readmemh(ckptpath, dut.memw);
             $sformat(ckptpath, "%0s/ckpt_%0d.disk", ckptdir, cyc);
-            $readmemh(ckptpath, dut.disk);
+            if (!nodiskckpt) $readmemh(ckptpath, dut.disk);
             $sformat(ckptpath, "%0s/ckpt_%0d.vram", ckptdir, cyc);
             $readmemh(ckptpath, dut.vramw);
             $sformat(ckptpath, "%0s/ckpt_%0d.pix", ckptdir, cyc);
@@ -715,6 +734,7 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
         if (!$value$plusargs("RESUME=%d", resumecyc)) begin end
         if (!$value$plusargs("CKPTONVSTATE=%d", ckptonvstate)) begin end
         if ($test$plusargs("CKPTONTX")) ckptontx = 1;
+        nodiskckpt = $test$plusargs("NODISKCKPT");
         if (!$test$plusargs("NOCLEAR")) begin
             for (i = 0; i < dut.MEM_WORDS; i = i + 1)
                 dut.memw[i] = 32'b0;
@@ -740,6 +760,33 @@ module tb_kboot_ckpt #(parameter TB_MEM_BYTES = 1048576);
                     dut.disk[i*4+2] = dimg[i][23:16];
                     dut.disk[i*4+3] = dimg[i][31:24];
                 end
+            end
+        end
+        if ($value$plusargs("DISKBIN=%s", diskbinfile)) begin
+            // Step 34: binary disk image via $fread, straight
+            // into dut.disk in file order. Takes seconds for
+            // 35 MB; the $readmemh hex path above would take
+            // ~45 min per vvp start at this size. Wins over
+            // +DISKHEX when both are given (it runs after).
+            // NOTE: $fread takes only a LOCAL memory, not a
+            // hierarchical one (dut.disk) -- so read 1 MiB
+            // chunks into dbin_arr and copy them over.
+            dbinfd = $fopen(diskbinfile, "rb");
+            if (dbinfd) begin
+                dbinbase = 0;
+                dbinn = $fread(dbin_arr, dbinfd, 0, 1048576);
+                while (dbinn > 0) begin
+                    for (dbinj = 0; dbinj < dbinn; dbinj = dbinj + 1)
+                        dut.disk[dbinbase + dbinj] = dbin_arr[dbinj];
+                    dbinbase = dbinbase + dbinn;
+                    dbinn = $fread(dbin_arr, dbinfd, 0, 1048576);
+                end
+                $display("DISKBIN: %0d bytes read from %0s",
+                         dbinbase, diskbinfile);
+                $fclose(dbinfd);
+            end else begin
+                $display("DISKBIN-ERROR: cannot open %0s",
+                         diskbinfile);
             end
         end
         dtboff = 131072;

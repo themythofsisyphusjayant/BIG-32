@@ -6840,3 +6840,914 @@ watcher cron was disabled by this job after the run, so its
 continue (e.g. re-test echo hello with a sacrificial lead-in,
 or push Steps 29-31) needs Jayant's word -- do NOT extend or
 push without it.
+
+## STEP 32 -- re-test echo hello at the full-config prompt with a sacrificial lead-in: echo hello PROVEN, 7 of 7 lines answer -- 14 Nov 2026
+
+Pre-flight (all verified before running, not assumed):
+- Step 31 read in full. Resume point
+  ckpt_cont170_run/ckpt_530000000.done (banked 11:30:06Z 9 Nov),
+  header 530000000 / 49 / 521098000 (49-byte feed fully consumed).
+  No sim running at launch.
+- NO disk rewrite: the banked 530M .disk payload md5 is
+  c073ba7f766976b265d6b0057edb8d6f (1,048,576 bytes, parsed
+  from the hex text back to binary) == the current patched
+  rootfs image. Verified pre-flight; nothing was rewritten.
+  Post-run verification (this check): 540M .disk payload
+  md5 = c073ba7f... (1,048,576 payload bytes).
+- Feed format and runner pattern from tools/run_prompt_cmds.sh
+  + rootfs/rx_fullcfg.txt (Step 31): hex byte per line,
+  testbench $fscanf "%h", +RX2FILE +RX2PERIOD=2000, one byte
+  per period into the 16550 RX FIFO. Full-config DTB (NOT
+  skipjent): soc2_hex/big32_kboot_10mhz_rootfs.dtb.txt;
+  testbench sim/tb_kboot_ckpt.vvp built 30 Oct 14:42 UTC from
+  the drain-fixed sources.
+- VPI symlinks INTACT this time (system.vpi present in
+  /usr/lib/x86_64-linux-gnu/ivl/) -- unlike Step 31's
+  pre-launch wipe; no re-link needed.
+- Scratch-copy smoke test 530M->530.5M PASS (CKPT written,
+  HALTED: 0, REGS differ -- x1 3221848796 at 530.5M vs
+  3221845264 at 530M); scratch copy deleted.
+- Pristine baselines saved in work/step32_pristine_baseline.txt
+  (48 files, in the workspace -- NOT /tmp, the lesson from
+  Step 28).
+
+THE HEADER TRICK (same as Steps 26 and 31 -- read before
+"fixing" it): the testbench takes rx2idx/rx2next from the
+checkpoint HEADER on resume (tb_kboot_ckpt.v do_resume);
+the +RX2START plusarg is only used in the FRESH-START branch
+and is IGNORED on resume. The banked 530M header says
+rx2idx=49, rx2next=521098000 -- the old 49-byte feed is fully
+consumed, so with rx2idx=49 a new 56-byte feed would NEVER
+drip (rx2idx >= nrx2). So ckpt_lead_run/ is a copy of the
+530M set with ONLY header lines 2-3 changed (rx2idx 49->0,
+rx2next 521098000->531000000); diff shows exactly those two
+lines, and ram/disk/done/pix/vram are md5-identical to the
+banked set. The pristine 530M set in ckpt_cont170_run/ is
+untouched.
+
+Feed: rootfs/rx_lead.txt, hex byte per line, 56 bytes,
+decoded back and verified by roundtrip before launch:
+echo x (SACRIFICIAL lead-in), echo hello (THE verdict),
+ls, cat /hello.txt, uname, pwd, echo done -- each
+newline-terminated, in that order. Armed at 531M (prompt
+already up at 530M), RX2PERIOD=2000 -- all bytes in by
+~531.2M (540M header confirms rx2idx=56, rx2next=531112000
+= 531000000 + 56*2000: every feed byte consumed).
+
+Run: tools/run_lead_cmds.sh (adapted from
+run_prompt_cmds.sh for the new feed and the ckpt_lead_run/
+copy); log kernel/boot_attempt17_lead_cmds.log, progress
+kernel/cont_lead_cmds_progress.log, watcher
+tools/step32_watch.sh (600s polls, relaunches the runner
+with setsid nohup if it dies while unfinished). Hourly
+watcher cron re-pointed: "big32 full-config lead-in re-test
+watch - 530M to 540M". One explicit-cap segment 530M->540M,
+never loop mode, up to 3 retries (zero retries needed);
+stops on panic / HALTED: 1 / cap. Watermark
+kernel/cont_lead_cmds_watermark.txt = 530000000.
+
+Segment (1, clean, explicit 10M cap, never loop mode):
+530M->540M 18:52:12Z->19:14:38Z, 22m26s. Footer CYCLES:
+540000000, HALTED: 0. Total wall 18:52:12Z -> 19:14:38Z
+13 Nov = 22m26s. Runner exit 0 ("lead_cmds complete:
+540M cap reached at 540000000").
+
+What the shell did (the UART lines in the log, in order --
+the seven echoed lines are the tty echo of the dripped
+feed; the big32# lines are the shell's answers):
+- echo x / echo hello / ls / cat /hello.txt / uname / pwd /
+  echo done (all seven lines echoed in full)
+- x   (echo x -- the sacrificial lead-in, answered cleanly)
+- big32# hello   (echo hello)
+- big32# hello.txt / dev / sys / .. / lost+found / init /
+  proc / .   (ls)
+- big32# Hello from the big32 root filesystem. / This file
+  lives on the virtio disk, mounted as / by Linux 6.6.52.
+  (cat /hello.txt)
+- big32# Linux 6.6.52 riscv32   (uname)
+- big32# /   (pwd)
+- big32# done   (echo done)
+- big32# CKPT: cycle 540000000 written to ckpt_lead_run
+
+Per-command verdicts:
+- echo x (lead-in) -> PASS, unexpectedly clean. The
+  sacrificial line was NOT needed: it answered "x" in full,
+  no bytes lost. The Step 31 transient did NOT recur --
+  not even on the first command. (Its "x" answer line carries
+  no big32# prefix, unlike the later answers -- a UART
+  interleave at feed start, not a command failure: the
+  command itself executed and answered correctly.)
+- echo hello -> PASS. "hello" -- THE verdict. The Step 31
+  failure is closed.
+- ls -> PASS. Lists root (hello.txt, dev, sys, .., lost+found,
+  init, proc, .); zero "cannot open directory".
+- cat /hello.txt -> PASS. "Hello from the big32 root
+  filesystem." plus the second line about the virtio disk.
+- uname -> PASS. "Linux 6.6.52 riscv32".
+- pwd -> PASS. "/".
+- echo done -> PASS. "done".
+
+Whole-log grep: ZERO "Kernel panic", ZERO "HALTED: 1".
+REGS change substantially between the 530M and 540M footers
+-- the CPU is still executing, not wedged.
+
+Verdict: echo hello PROVEN in the full-config boot -- the
+shell now answers 7 of 7 fed lines. The Step 31 "unknown
+command: ho" was a one-time startup transient at feed
+start, not a shell defect: the same feed mechanism, the
+same shell, the same prompt, and this time not a single
+byte was lost -- including on the very first command.
+Mechanism of the Step 31 loss remains UNCONFIRMED (the
+runs differ only in feed start 531M vs 521M and resume
+point 530M vs 520M; no theory is proven), but it is now
+bounded as non-systematic: it happened once in two runs.
+
+The 540M checkpoint (ckpt_lead_run/ckpt_540000000.done,
+19:14:38Z) is banked as the resume point for any
+continuation; the six files were copied back into
+ckpt_cont170_run/ (all md5-verified) so the canonical dir
+stays complete. Recorded as Step 32 here. Nothing pushed;
+core, firmware, kernel, rootfs untouched by this job.
+Pristine check: ckpt_cont160/ and ckpt_catecho210/
+md5-identical to the work/step32_pristine_baseline.txt
+baseline (all 48 files match).
+
+Incidents -- NO VM reboot during the run. Two harness
+notes, both cosmetic, no work lost: (1) the exec session
+running the smoke-test launch was interrupted (runtime
+restart, not a VM reboot) -- the smoke vvp survived
+(setsid nohup) and PASSED; (2) the first tail of the
+progress log raced the runner's touch (file not yet
+created) -- the log existed seconds later. Zero segment
+retries needed. The watcher exited on the 540M criterion;
+the hourly watcher cron was disabled by this job after the
+run, so its 01:20 IST tick cannot duplicate this verdict.
+Whether to continue (e.g. bootloader/network/FPU work, or
+push Step 32) needs Jayant's word -- do NOT extend or push
+without it.
+
+## STEP 33 -- bootloader sector loop for multi-megabyte images: 4 MiB payload loads and verifies byte-for-byte, PASS -- 14 Nov 2026
+
+Authorization: Jayant 14 Nov ~00:17 IST, "Do everything on your
+own", after being told the next items are this and then the
+remaining gaps. Taken as the single next item: README.md
+"Next steps" item 4, "a bootloader sector loop for
+multi-megabyte images". Worktree only: NO push, NO README
+edit, NO push-script or repo touch, NO other step (no
+network device, no FPU/PMP, no faster-sim work). The 540M
+checkpoint stays the resume point; this step needs no sim
+grind and does not touch checkpoints. No sim was running at
+launch (only a step32 watcher finishing its last poll).
+
+Investigation (no code changed first): the brief's
+assumption was WRONG in one key respect -- the bootloader
+is NOT in the Linux boot path at all.
+- Linux boot path (attempt 17 / Steps 27-32): the
+  testbench loads kboot_fw.hex (SBI firmware variant --
+  tools/build_kboot.py builds it from
+  os_programs/sbi_firmware.s with ONLY mepc 0x80001000 ->
+  0x80400000) into RAM at base 0x80000000 (+HEX); DTB at
+  0x80020000 (+DTBFILE/+DTBOFF=131072); the kernel Image
+  binary is loaded DIRECTLY into RAM at 0x80400000
+  (+KIMGBIN, +KIMGOFF=4194304, 4MB-aligned for the kernel's
+  setup_vm() PMD_SIZE BUG_ON on Sv32); rootfs disk into
+  virtio (+DISKHEX). SBI drops to the kernel in S-mode
+  (mepc=0x80400000, a0=0, a1=0x80020000).
+- Bootloader (os_programs/bootloader.s, 356 words):
+  standalone Phase 5 artifact. Embeds a verbatim copy of
+  the SBI handler; entry does SBI setup + virtio identify/
+  init + reads sectors 0-1 (1024 bytes) into 0x80010000 +
+  drops to 0x80010000 in S-mode (a0=0, a1=DTB). The
+  2-sector limit is hardcoded (li t1, 2; blt s2, t1,
+  read_loop). Tested standalone by tools/boot_check.py
+  (assembles bootloader.s -> soc2_hex/boot.hex, assembles
+  soc2_programs/boot_kernel.s (55 words) as the disk image,
+  builds DTB via dtc, runs tb_soc2 with +HEX=boot.hex
+  +DISKHEX=boot_kernel.hex; pass = halted==1, s0==0, UART
+  has 'B' and 'K', no '!'). Baseline re-run 14 Nov: PASS,
+  1573 cycles, 1.9s wall.
+- Virtio device (src/big32_soc2.v): virtio-mmio block,
+  queue size 8, descriptor = 16B {addr, addr_hi (skipped),
+  len, flags[15:0]/next[31:16]}. Chain = header desc (16B:
+  type, reserved, sector lo, sector hi) + data desc (512B,
+  WRITE) + status desc (1B, WRITE). Copy is 1 byte/cycle.
+  Device tracks v_last_avail; ring slot = last_avail %
+  QueueNum (8); it reads avail idx from bits [31:16] of
+  the avail word. Used idx is 16-bit (wraps at 65536; used
+  word0 = {idx+1 (high), flags (low)}). Capacity register
+  (0x100) = DISK_BYTES/512; DISK_BYTES is a parameter
+  (default 1 MiB = 1048576); disk offsets wrap mod
+  DISK_BYTES. Default disk pattern (no +DISKHEX): byte =
+  (offset/512)%256, sector 0 words 0xDEADBEEF/0x12345678.
+  Writing 0 to virtio status (0x70) resets the device
+  (queue_ready=0, int_status=0, used_idx=0,
+  last_avail=0).
+- Testbench (sim/tb_soc2.v): 1 MiB RAM default
+  (TB_MEM_BYTES param, override with
+  -Ptb_soc2.TB_MEM_BYTES=...); +HEX -> RAM base; +DISKHEX
+  -> dut.disk (dimg array capped at 262144 words = 1 MiB);
+  +DTBFILE/+DTBOFF; prints CYCLES/HALTED/REGS/RAM + UART.
+  dimg bound and DISK_BYTES limit the test disk to 1 MiB
+  as-is -- both need raising for a multi-MB test
+  (testbench-only changes). $readmemh on a 77MB text hex
+  takes 35-65 min in Icarus (~300 us/line) per a tb_soc2.v
+  comment; the KIMGBIN path uses $fread + byte-swap
+  instead (~1 min).
+- Kernel Image: 34,402,300 bytes = 67,192 sectors, ends
+  at 0x824CEFFC (fits in 64MB RAM). At ~700
+  cycles/sector that is ~47M cycles for a full load --
+  why no full Linux boot is attempted in this step.
+- Per-sector cost estimate: ~512 copy cycles + FSM
+  overhead + bootloader loop code ~= 700 cycles/sector
+  (from the 1573-cycle 2-sector boot_check baseline).
+
+Design (header-sector, decided before implementing):
+- Disk sector 0 = header: word 0 magic 0x474D4942
+  ("BIMG"), word 1 payload byte length, word 2 load
+  address, word 3 first payload sector; rest zeros.
+  Bootloader: virtio init (unchanged) -> read sector 0
+  into a NEW header-data buffer at 0x80007000 (free RAM
+  between status buf 0x80006000 and firmware stack
+  0x8000E000) -> validate magic, length > 0 and
+  word-multiple, dest >= 0x80000000 and 512-aligned,
+  start >= 1 -> nsectors = (length+511)>>9 -> loop
+  i = 0..nsectors-1: one 512B read per chain, sector =
+  start+i, dest = load+i*512 -> drop to load address in
+  S-mode (mepc=dest, mstatus MPP=S, a0=0, a1=DTB
+  0x80020000). Any failure -> boot_fail ('!' + halt),
+  unchanged semantics.
+- Long-loop correctness (the two details that matter at
+  67,192 transactions): avail-ring slot masked to queue
+  size (slot = txn & 7 -- the device reads slot
+  v_last_avail % 8, and the old code wrote slot s2
+  unmasked, which only worked for s2 < 8); used-idx
+  check masked to 16 bits (device stores idx+1 in 16
+  bits; the real kernel crosses the 65536 wrap once).
+  The 4 MiB pattern test (8,193 transactions) does NOT
+  cross the wrap -- the mask is correct by construction
+  and is flagged here as the one piece the test does not
+  exercise.
+- Refactor: the per-sector chain setup + poll extracted
+  into a read_sector subroutine (jal/ret; inputs
+  s2=sector, s3=dest, s4=txn index; uses only t0-t2 +
+  ra; preserves s0-s7), used by the header read (txn 0)
+  and the loop (txn i+1). Loop state in s-registers
+  (s0=dest, s1=start, s5=nsectors, s6=i, s7=length).
+  Register check done: SBI handler saves/restores
+  a0-a7, t0-t6, ra but never runs mid-load (no
+  ecalls/traps during the load), so s-registers are
+  safe.
+- Real-kernel layout (for a future step, NOT this one):
+  header at sector 0 (in the ext4 1024-byte padding,
+  ignored by ext4), payload start sector 2048 (after
+  the 1MB rootfs), dest 0x80400000, length 34402300,
+  disk size 2048+67192 = 69240 sectors ~= 35.4MB --
+  requires DISK_BYTES growth in the kboot testbench
+  (future step). Do NOT change the kernel, rootfs image,
+  DTB, or the Linux boot path in Step 33.
+
+Implementation (worktree only):
+- os_programs/bootloader.s (356 -> 383 words): header
+  comment rewritten (Step 33 design notes, buffers,
+  long-loop notes); the 2-sector read loop + fixed drop
+  replaced by header read + validation + payload loop +
+  drop to the header's load address + the read_sector
+  subroutine. SBI handler copy untouched in this edit
+  (verified: old tail-200 words byte-identical in the
+  new hex, shifted by exactly the +27-word entry
+  growth). Assembler tools/soc_asm.py supports labels,
+  li/la, .word, CSR names, sret, sfence.vma; hex format
+  is one 32-bit word per line, lowercase, no 0x prefix.
+  iverilog, vvp, dtc, python3 all on PATH (/usr/bin/*);
+  ~/workspace/big32 has no .git.
+- soc2_programs/boot_pattern.s (NEW, 73 words): S-mode
+  test program, loaded by the bootloader from the image
+  payload into RAM at the header's load address, entered
+  with a0=hartid, a1=DTB. Prints 'L','O','K' via SBI
+  legacy putchar, then verifies every payload word
+  after the first sector against expected value =
+  word index j, prints 'P'/'F' + fail count (8 hex
+  digits) + first-mismatch byte offset (8 hex digits,
+  FFFFFFFF if none), then SRST shutdown; s0 = fail
+  count. Uses unsigned bgeu for address comparisons
+  since dest 0x80400000 is negative as signed; reads
+  length/dest from the header at 0x80007000; stack
+  0x8000F000 like boot_kernel.s; PC-relative code only,
+  so it runs at any load address.
+- tools/mk_bootload_disk.py (NEW): builds a bootloader
+  disk image -- header + payload (program followed by
+  an optional pattern: payload word j has value j).
+  Two modes: pattern test (program = boot_pattern.s,
+  --pattern-mb 4, dest 0x80400000, start 1 -> 4 MiB
+  payload, 8192 sectors) and boot_check regression
+  (program = boot_kernel.s, no pattern, dest
+  0x80010000, start 1 -> 1 payload sector).
+- tools/bootload_check.py (NEW): assembles bootloader
+  + pattern program, builds the 4 MiB disk ->
+  work/bootload_disk.hex, builds DTB, compiles a
+  dedicated sim/tb_bootload.vvp with
+  -Ptb_soc2.TB_MEM_BYTES=16777216
+  -Ptb_soc2.TB_DISK_BYTES=8388608, runs with +NOCLEAR
+  (safe: the bootloader writes everything it reads)
+  +MAXCYCLES=30000000, vvp timeout 5400s, parses UART
+  for exact string "LOKP00000000FFFFFFFF", halted==1,
+  s0==0, no '!'. Idempotent; saves raw vvp output to
+  work/bootload_check_raw.log. A run takes ~25-30 min
+  wall (iverilog compile ~3.5 min, $readmemh of the
+  1M-word disk file ~5 min, ~15.5M sim cycles).
+- sim/tb_soc2.v: new TB_DISK_BYTES parameter (default
+  1048576), passed to dut as .DISK_BYTES; dimg enlarged
+  to [0:2097151] (8 MiB) and the disk-load loop bound +
+  break value to 2097152. Firmware img array/loop left
+  at 262144.
+- tools/boot_check.py: now builds its disk image via
+  mk_bootload_disk.py (header + boot_kernel payload,
+  soc2_hex/boot_disk.hex) and passes
+  +DISKHEX=soc2_hex/boot_disk.hex; test kernel
+  boot_kernel.s itself unchanged (it does not reference
+  0x80010000; it checks DTB magic, prints 'B'+'K',
+  checks SBI spec, SRST). sim/tb_soc2.vvp recompiled
+  from the new tb_soc2.v (default params, same
+  behaviour).
+- soc2_programs/boot_print_test.s (NEW, diagnostic
+  only): isolated print_hex test -- prints 'A', calls
+  print_hex(0x12345678), 'B', print_hex(0),
+  'C', SRST. Expected UART "A12345678B00000000C".
+  Built a 2-sector disk (work/boot_print_disk.hex) and
+  ran on the stock sim/tb_soc2.vvp; 2s wall.
+
+Verification -- PASS, after two diagnosed failures:
+- Regression, tools/boot_check.py: PASS twice --
+  1605 cycles (before the ret_path fix below) and 1602
+  cycles (after), both s0=0, UART has 'BK', zero '!'.
+- Isolated print test: BEFORE the ret_path fix it
+  printed "A1B0C" (2778 cycles after the fix) -- only
+  the first digit of each print_hex call -- which
+  reproduced the truncation in 2s and isolated it to
+  the print path. AFTER the fix it prints exactly
+  "A12345678B00000000C", halted==1, and t2 at halt =
+  0xFFFFFFFC (-4 = 28 - 8*4, the correct final loop
+  counter).
+- Full pattern test, tools/bootload_check.py: PASS.
+  20:35:29Z 14 Nov -> 21:01:17Z, wall 1548s.
+  bootload PASS (cycles=15557567, s0=0, UART has
+  'LOKP00000000FFFFFFFF'). The bootloader read the
+  header, looped over 8192 payload sectors (8,193
+  virtio transactions including the header read) into
+  RAM at 0x80400000, dropped to the program in S-mode,
+  and the program checked all 1,048,576 payload words
+  (word j == j) with ZERO mismatches. No '!' anywhere.
+- Failure 1 (first pattern run, 19:31:21Z, wall
+  1551s): FAIL, s0=128, UART "LOKF00". Root cause: MY
+  testbench sizing arithmetic, not the bootloader --
+  the disk file is 1,048,704 words (4 MiB payload +
+  128-word header) but I had sized dimg to 1,048,576
+  words (4 MiB), so the last payload sector (128
+  words) read as x and mismatched exactly 128 words.
+  (8 MiB = 2,097,152 words, not 1,048,576.) Fix: dimg
+  -> [0:2097151], loop bound -> 2097152. The UART
+  truncation in this run ("LOKF00" -- only the first
+  digit of each print_hex call) was the separate
+  ret_path bug below, not the dimg bug.
+- Failure 2 (second pattern run, 20:04:04Z, wall
+  1531s): FAIL, UART "LOKP0F", cycles=15556537,
+  halted=1. The LOAD was already proven here (s0=0,
+  'P' printed -- zero mismatches) but the report
+  string was truncated: "0F" = first digit of the
+  count ('0') + first digit of the offset ('F',
+  offset 0xFFFFFFFF). Root cause, found by the
+  isolated print test + REGS + disassembly: the
+  bootloader's embedded SBI handler copy has a STALE
+  ret_path order (pre-Attempt-12-fix). It restored t2
+  from its stack slot and THEN clobbered it with
+  mepc+4, so every SBI call returned with t2 = next
+  PC (negative as signed); print_hex's bge t2, x0
+  then fell through to ret after one digit. The
+  firmware sbi_firmware.s was fixed in Attempt 12
+  (advance mepc FIRST, then restore t2); the
+  bootloader's copy was never re-synced -- its header
+  comment even says "If the firmware changes, this
+  copy must be re-synced". A handler diff confirmed
+  ret_path order is the ONLY behavioural staleness:
+  the bootloader deliberately omits the misaligned
+  emulation (misalign_entry/walk_va/getreg/putreg/
+  redirect, ~670 lines) and the non-ecall dispatch
+  for mcause 4/6, which no bootloader payload needs.
+  Fix (bootloader.s only, minimal): ret_path reordered
+  to match sbi_firmware.s -- csrr t2, mepc / addi
+  t2, t2, 4 / csrw mepc, t2 FIRST, then restore ra,
+  a2-a7, t0-t6 including t2. The Linux boot path was
+  never affected: it uses the real sbi_firmware.s,
+  not the bootloader's copy, and its SBI callers
+  return values in a0/a1 and treat t2 as scratch.
+  This is a genuine latent bug the step found and
+  fixed, not a test artifact: any S-mode program run
+  under the bootloader that relied on a t-register
+  surviving an SBI call would have misbehaved.
+- No other verification was run: no full Linux boot
+  using the new bootloader (would take ~47M cycles /
+  ~12h in Icarus for the 34MB kernel load alone, and
+  is a future step, not this one); the 16-bit used-idx
+  wrap (65536 transactions) is NOT exercised by the
+  8,193-transaction pattern test -- the mask is
+  correct by construction and flagged in the design
+  above.
+
+Incidents -- no VM reboot during any of the three
+pattern runs (all three completed uninterrupted; no
+relaunch needed). Two harness notes: (1) the first
+boot_check recompile after the tb_soc2.v change took
+~3.5 min (iverilog elaborating the 2M-word dimg
+array) -- the exec backgrounded at the 120s yield and
+its result was delivered; (2) the runner initially
+did not save raw vvp output or report cycles on
+failure -- added work/bootload_check_raw.log saving
+and cycles in the FAIL line before the re-runs, which
+is what made failure 2 diagnosable (cycles=15556537
+proved the sim ran to completion, not a timeout).
+Total step wall: dispatched 00:48 IST, verified
+~02:31 IST 14 Nov (~1h43m including waits; three
+pattern runs 1551s + 1531s + 1548s).
+
+The 540M checkpoint (ckpt_cont170_run/) is untouched
+and stays the resume point for any continuation; core,
+firmware (sbi_firmware.s), kernel, rootfs image, DTB
+and the Linux boot path are untouched by this job.
+Nothing pushed; README.md untouched. What remains
+after this step: a full Linux boot driven by the new
+bootloader (real-kernel layout: header sector 0,
+payload start 2048, dest 0x80400000, length
+34402300, ~35.4MB disk -- needs DISK_BYTES growth
+in the kboot testbench), then the other gaps (network
+device, FPU, PMP, faster simulation/FPGA). Whether
+to do any of those, or push Step 33, needs Jayant's
+word -- do NOT extend or push without it.
+
+## STEP 34 -- full Linux boot driven by the new bootloader (no +KIMGBIN): first boot stalled at 0.52s on a misaligned-trap firmware bug, diagnosed, fixed, probe PASS -- 14-16 Nov 2026 (re-boot in progress)
+
+Authorization: Jayant 14 Nov ~00:17 IST ("Do everything on your own"),
+after being told the next item was the Step 32 echo hello re-test.
+Taken as the single next item after Step 33: a full Linux boot
+driven by the new bootloader, no testbench kernel shortcut.
+Worktree and sim only: NO push, NO README edit, NO push-script or
+repo touch, NO other step (no network device, no FPU/PMP, no
+faster-sim work). The 540M checkpoint (ckpt_cont170_run/) stays
+untouched as the attempt-17 resume point.
+
+Disk and runner (attempt 18, first boot): real-kernel disk
+soc2_hex/kboot_disk.bin (35,450,880 bytes, md5
+cc3d1b25f62527750f96b716588d3407): BIMG header sector 0 (magic
+0x474D4942, payload length 34,402,300, dest 0x80400000, start
+sector 2048) + rootfs.img (1 MiB) + kernel Image at sector 2048;
+built by tools/mk_kboot_disk.py. Full-config DTB
+soc2_hex/big32_kboot_10mhz_rootfs.dtb.txt at 0x80020000.
+Testbench sim/tb_kboot_ckpt34.vvp (tb_kboot_ckpt.v + Step 34
+changes: TB_DISK_BYTES=35450880, +DISKBIN binary load via $fread,
++NODISKCKPT -- the 35 MB .disk dump per checkpoint is skipped;
+the disk is reloaded from the binary on every start and the guest
+never writes it, so the fresh load is identical). Runner
+tools/run_bootload34.sh: 5M segments (10M segments kept dying to
+VM reboots that night; a 5M segment banks a checkpoint every
+~11 min), fresh start 0 -> 5M then resume latest + 5M, up to 3
+retries per segment, stops only on prompt / Run /init / panic /
+HALTED: 1. Log kernel/boot_attempt18_bootload34.log (1,474
+lines), progress kernel/cont34_progress.log, watcher
+tools/step34_watch.sh, watermark kernel/cont34_watermark.txt,
+checkpoints in NEW dir ckpt_step34/. Watcher cron
+big32-cont170-check (hourly, interval@1h) re-pointed to this run.
+
+First boot STALLED (found 15 Nov ~20:20 IST, confirmed from the
+log): kernel time frozen at 0.527s. A single Oops at 0.523709s:
+`load address misaligned [#1]`, epc
+__riscv_copy_words_unaligned+0x28/0x5c (c0001858), ra
+check_unaligned_access.part.0+0xe0/0x440 (c0002020), PID 1
+swapper, sp c2437e40; no kernel output since, across 300M+
+cycles; REGS footers still change (CPU executing, not wedged
+dead). Attempt 17 had ZERO Oops in all 8 logs. The run reached
+the 765M checkpoint; segment 770M -> 775M was interrupted.
+Seven VM restarts on 15 Nov 2026. Each time the cron worker's
+relaunch died within ~2 min (setsid nohup from a worker/cron
+session does not survive the session ending -- proven repeatedly
+that day; systemd-run --scope from a worker dies the same way);
+the parent relaunched from its own session and verified alive
+after ~50s (at 10:23, 12:23, 14:22, 16:22, 19:23, 21:23, 23:23
+IST 15 Nov) -- runner + vvp + watcher each time. No '!' in the
+log (bootloader load did not fail loudly); the 65,536 used-idx
+wrap was crossed. The original Step 34 subagent was LOST in a
+VM restart with no final report; a redirect to it was never
+delivered and the fix was re-dispatched as a fresh subagent.
+
+Diagnosis DONE 15 Nov ~23:40 IST (read-only, verified by the
+parent from source): verdict (b) -- image clean, fault is
+machine state. work/cmp_kernel_ram.py compared 8,600,575 words
+(765M checkpoint .ram vs Image file): only 2 .text mismatches,
+both the kernel's own alternatives patching (identical in the
+known-good attempt-17 540M checkpoint); 8,284 .data (runtime
+writes); 157 "other" (cmdline buffer ASCII); 0 X-words; fault
+site (__riscv_copy_words_unaligned 0x1830-0x188c) and caller
+byte-identical; DTB magic 0xd00dfeed present at 0x80020000.
+Faulting instruction at epc c0001858 is `lw t3,28(a1)`; caller
+passed a deliberately misaligned source (a1 = base | 1). Root
+cause: bootloader.s sets medeleg = 0xB9FF (lines 32-33),
+delegating misaligned traps to S-mode -- but this kernel has NO
+S-mode misaligned emulation (0 CONFIG_RISCV_M_MODE in .config,
+0 handle_misaligned_load in System.map), so
+do_trap_load_misaligned is DO_ERROR_INFO -> die(). sbi_firmware.s
+uses medeleg = 0xB9AF (bits 4 and 6 cleared, Attempt 12 fix)
+WITH M-mode misalign_entry emulation -- why attempt 17 passed.
+Live CSR at 765M confirmed medeleg=0x0000b9ff, priv=S; sepc sits
+in udelay's rdtime loop with S-timer interrupts firing. The
+boot could NEVER pass 0.52s: the first deliberately-misaligned
+access in check_unaligned_access dies on the first S-mode
+misaligned trap. Full diagnostic: work/step34_stall_diagnostic.txt.
+
+First boot STOPPED 15 Nov ~18:11Z by the parent (kill runner
+20541 / vvp 22180 / watcher 20544; stop noted in
+kernel/cont34_progress.log; verified no sim processes remained).
+The stalled checkpoint set ckpt_step34/ (up to 770M) is evidence
+-- NEVER resume it, never delete it. Do NOT resume any
+attempt-17 checkpoint for the Step 34 disk (they carry 1 MB
+disks).
+
+Fix (bootloader-only change, 15 Nov ~23:41 IST): medeleg ->
+0xB9AF AND port the misalign_entry emulation
+(walk_va/getreg/putreg + dispatch for mcause 4 and 6) from
+sbi_firmware.s into bootloader.s. The medeleg change alone is
+NOT enough (traps would hit other_trap -> '!' + halt).
+Splice by work/splice_misalign.py: ported sbi_firmware.s lines
+340-1005 (Attempt 12 block, 666 lines, 86 labels, 0 collisions
+with bootloader's 30 labels); handler dispatch mcause 4/6 ->
+misalign_entry; header + ret_path comments updated (the old
+"deliberately omits the emulation, which no bootloader payload
+needs" claim corrected). Two script bugs fixed en route (header-
+comment anchor starts mid-line 11; a dropped boot.replace line
+for section 3 -- re-ran from pristine copy
+work/bootloader.s.pre_step34fix). Final: bootloader.s 472 ->
+1,161 lines (+689), 9 removed lines. Adaptation verified:
+identical 128-byte handler frame (slots 0..60 saved, free slots
+64..124 used by the emulation), ret_path already Attempt-12-
+synced (advance mepc first), halt_path/other_trap/int_path
+identical copies. Rebuilt via the Step 33 build path
+(tools/soc_asm.py): bootloader assembles 895 words (was 383),
+soc2_hex/boot.hex md5 prefix 19435595c2427d98, 8,055 bytes.
+The kboot DTB and kboot_disk.bin are untouched.
+
+Regressions (fixed firmware): python3 tools/boot_check.py ->
+`boot PASS (cycles=1618, s0=0, UART has 'BK')`. Pattern test
+(python3 tools/bootload_check.py, re-run 15 Nov ~23:47 IST) ->
+`bootload PASS (cycles=15557651, s0=0, UART has
+'LOKP00000000FFFFFFFF', wall=1580s)` -- the 4 MiB payload loads
+and verifies byte-for-byte under the fixed firmware (84 cycles
+more than Step 33's 15,557,567; s0=0, zero fails). Log
+work/bootload_check_fix_run.log.
+
+Probe (attempt 19, fresh boot from cycle 0 with the fixed
+bootloader): cap 70M cycles -- the load ends ~46M, the check is
+at ~51M (kernel time 0.52s), so 70M gives kernel time ~1.4s.
+Two single-shot attempts (tools/run_bootload34_probe.sh, one 60M
+vvp invocation, checkpoint only at 60M) were killed by VM
+restarts: ~19:03Z at ~3M cycles (load phase) and ~21:01Z at
+~51M (uptime 2 min at 21:03Z), the second landing right at the
+check window (log 36 lines, all [ 0.000000], zero Oops, zero
+'!'). Switched to a SEGMENTED probe
+(tools/run_bootload34_probe_seg.sh): 5M segments with
+checkpoints, cap 60M, same testbench/disk/DTB, checkpoint dir
+ckpt_probe34/, log kernel/boot_attempt19_probe.log, progress
+kernel/cont34_probe_progress.log, watermark
+kernel/cont34_probe_watermark.txt. Third VM restart ~23:01Z
+(uptime 0 min at 23:02Z) killed it mid-segment 50M -> 55M, but
+the 50M checkpoint was banked and the probe resumed 50M -> 55M
+after relaunch -- the segmented design worked as intended.
+Verdict-script bug (found at the 60M cap): verdict() used
+`grep -c ... || echo 0` -- grep -c prints "0" AND exits 1 on no
+match, so `|| echo 0` appended a second "0" and oops/bang
+became the two-line string "0\n0" != "0", making verdict()
+return FAIL with zero Oops and zero '!'. The 60M "PROBE FAIL"
+line in the progress log is that script bug, NOT a boot
+failure: at 60M the log showed oops=0, bang=0, and the check's
+own result line `[ 0.549739] cpu0: Ratio of byte access time to
+unaligned word access is 3.65, unaligned accesses are fast`.
+Bug fixed (`|| true`; grep -c already printed the count) and
+the cap raised 60M -> 70M so the brief's literal 1s criterion
+is met. PROBE PASS at 70,000,000 (16 Nov 00:01:53Z):
+`oops=0 bang=0 max_kernel_time=1.332423`, zero Oops, zero '!',
+kernel time past 1s (lines [ 1.047097], [ 1.048861] raid6,
+[ 1.332423] clocksource switched to riscv_clocksource). The
+unaligned check PASSED -- the fix works. Probe segments: 12
+segments 0 -> 70M, ~12 min each; three VM restarts during the
+probe (19:03Z, 21:01Z, 23:01Z), all survived or relaunched
+from banked checkpoints. Probe wall (segmented run):
+launched 21:05:42Z, PASS 00:01:53Z (~2h56m incl. restarts).
+
+Full re-boot (attempt 19) LAUNCHED 16 Nov 00:03:49Z: runner
+tools/run_bootload34_fix.sh, watcher tools/step34_fix_watch.sh,
+fresh boot from cycle 0, open-ended to the prompt, 5M segments,
+NEW checkpoint dir ckpt_step34_fix/, log
+kernel/boot_attempt19_bootload34.log, progress
+kernel/cont34_fix_progress.log, watermark
+kernel/cont34_fix_watermark.txt. Expected ~20-30h. The hourly
+cron big32-cont170-check still points at the OLD run
+(ckpt_step34/, attempt-18 log) -- the parent re-points it; if
+the old runner is ever seen alive, kill it (it belongs to the
+stopped dead run). VERDICT: STALLED -- re-boot HUNG in an
+initcall, never reached the prompt (reported to parent 17 Nov
+~19:25Z; run left ALIVE at 830M for the parent to stop or
+investigate).
+
+Full re-boot timeline: launched 16 Nov 00:03:49Z, reached 830M
+by 17 Nov 19:20Z (~43h18m wall, 178 segments of 5M, ~12-13 min
+each when uninterrupted) -- well past the ~20-30h / ~566M
+estimate. Final kernel milestones: first lines ~45M; unaligned
+check PASSED again in the full boot itself at ~58-59M
+(`[ 0.549739] cpu0: Ratio of byte access time to unaligned word
+access is 3.65, unaligned accesses are fast`); past 1s at
+~70M; NFS/9p [ 2.519182] / [ 2.535593]; soft lockup
+[ 24.288425] at ~300M (NON-FATAL, identical to attempt 17 --
+jent entropy init grinding keccak rounds; the dump appears
+twice in the log, a resume artifact of segment 295M -> 300M
+running twice after restart #12); [ 33.911226] NET PF_ALG;
+xor measurements [ 33.913423] - [ 37.987466]; io schedulers
+[ 39.355460] / [ 39.357390] / [ 39.359726] at 450M -- LAST
+kernel line. Zero Oops, zero Kernel panic, zero `big32#`
+prompt, zero Run /init, zero VFS-root, zero EXT4-fs, zero
+Legacy PMU lines in the whole 1,848-line log.
+
+Stall evidence (read-only forensics on the checkpoint .ram/.hdr,
+no sim changes): the kernel is ALIVE and ticking, not wedged.
+jiffies (System.map 0xc20cd538, phys 0x824cd538 -- virtual base
+0xC0000000, so phys = vaddr - 0x3C000000; .ram is $writememh,
+word-addressed, one `//` comment line per 16 words) advances
+steadily: 450M 0xffff0165 -> 500M 0xffff0668 -> 600M
+0xffff0fe8 -> 735M 0xffff1ce8 -> 815M 0xffff24e8 -> 830M
+0xffff2668 (+9,475 ticks over 450M -> 830M; HZ=250, so ~37.9s
+of kernel time; kernel time at 830M ~77.3s). Attempt 17 passed
+this window in ~10s (bfq 39.36s -> Legacy PMU 49.75s -> EXT4
+mount 49.86s -> VFS root 49.86s -> Run /init 50.14s); our
+kernel is ~27s past attempt-17 Run/init with no PMU/clk/EXT4/
+VFS lines. PC samples from .hdr (line 7 = dut.core.pc) at
+650M-830M all sit in the NO_HZ idle path: do_raw_spin_lock,
+cpuidle_unregister_driver, hrtimer_get_next_event,
+default_idle_call, tick_nohz_next_event, get_next_timer_interrupt,
+cpuidle_get_cpu_driver, irq_work_needs_cpu,
+timekeeping_max_deferment. mip stuck at 0x220 (MTIP + SEIP
+pending) at both 735M and 815M; medeleg 0xB9AF throughout (fix
+in effect). The disk layout is exonerated (mk_kboot_disk.py puts
+the BIMG header in the ext4 1 KiB padding, superblock still at
+byte 1024, ext4 magic 0xEF53 verified at offset 1080), so the
+mount would work if the kernel ever attempted it. Conclusion:
+kernel_init is blocked in an initcall between the I/O
+schedulers and the PMU print -- most plausibly the virtio-blk
+probe / root wait, waiting on a completion that never comes.
+Hypothesis, UNPROVEN: the bootloader's 67,192 virtio
+transactions (past the 65,536 used-idx wrap) left the RTL
+virtio-blk device's used-idx out of sync, and the RTL reset does
+not clear it, so the kernel's first block I/O never completes.
+Needs a virtio-reset investigation (check the RTL reset path and
+the virtqueue indices in RAM) -- NOT authorized by this task;
+the parent decides the next step.
+
+Incidents during the full re-boot: 19 VM restarts (#4 01:01Z
+16 Nov through #22 17:12Z 17 Nov; ~2h cadence, each killing
+runner+vvp+watcher mid-segment, each relaunched from the newest
+banked checkpoint from the agent's own session -- the watcher
+alone cannot survive a restart). Three empty-checkpoint
+incidents (testbench write failure, cause unknown, ~2% of
+checkpoints): 510M (03:41Z 17 Nov), 590M (07:39Z), 755M
+(15:38Z) -- all five files 0 bytes, resume gives cycle x with
+all-zero REGS and instant $finish, runner burns 3 retries and
+exits 1; recovery each time was kill runner+vvp+watcher
+(explicit pids), quarantine the empty set to
+work/ckpt_510M_empty/, work/ckpt_590M_empty/,
+work/ckpt_755M_empty/ (kept as evidence), relaunch from the
+previous complete checkpoint; the rewrite banked correctly each
+time (510M 04:01Z, 590M 07:56Z, 755M 15:53Z, all five files
+proper sizes). Runner-side guard (verify the new checkpoint's
+.ram is non-empty after each segment; delete the torn set and
+retry from the previous checkpoint automatically) still
+recommended, NOT implemented mid-run. Transient filesystem
+hiccups on 17 Nov ~15:41Z (a `tail` and a watcher nohup briefly
+reported kernel/ and tools/ files as missing, though they
+existed; watcher relaunched with an absolute path). The 755M
+recovery also caught the runner on retry 2/3 before it burned
+all three.
+
+The bootloader fix itself is PROVEN (probe PASS at 70M, zero
+Oops; unaligned check PASSED in the full boot at 58-59M). The
+stall is downstream of the fix -- in the kernel's device-probe
+phase, not the bootloader load or the misaligned-trap handling.
+Step 34's bootloader goal (load the kernel image from the
+virtio disk by itself, no +KIMGBIN shortcut) is DONE and
+verified; the full-boot goal (prompt via the bootloader) is
+BLOCKED on the probe stall. Next step needs the parent's word:
+virtio-reset investigation, or stop the run.
+
+Virtio-reset investigation (18 Nov 2026, read-only; full
+findings in work/step34_virtio_reset_investigation.txt):
+The hypothesis SPLITS. (a) Device state PROVEN: the
+bootloader's 67,192 transactions past the 65,536 wrap left the
+RTL virtio-blk device in a permanent phantom-chain runaway --
+v_used_idx/v_last_avail 1,533,989 at 835M (822,344 at 450M,
+~541 cycles/chain), avail_idx frozen at 1657 (= 67193 mod
+65536), device perpetually mid-copy (V_COPY) of the last kernel
+sector 69239; the 32-bit counters never re-sync with the 16-bit
+ring indices, so V_IDLE re-enters V_RD_AVAIL forever. RTL
+reset: hardware reset clears everything (incl. v_avail_idx,
+line 611); Status=0 device reset (lines 1138-1148) clears
+v_queue_ready, v_int_status, v_notify_q, v_state, v_used_idx,
+v_last_avail -- but NOT v_avail_idx, nor the queue addresses.
+The bootloader does NO reset/quiesce before handoff (mret
+straight to the kernel, lines 118-124). (b) Stall cause as
+stated REFUTED: the kernel never touched the virtio device (no
+Status=0 reset ever reached it -- v_used_idx 822,344 at 450M
+proves it, since after a reset it could never exceed the
+guest's avail idx 1657; queue addresses still the bootloader's;
+zero virtio/[vda] lines in the attempt-19 log). The kernel is
+stuck elsewhere: kernel_init asleep in klist_remove() inside
+jh7110_pll_driver_init, device-initcall entry [102] (StarFive
+JH7110 PLL clock driver, no DTB node on big32) -- PROVEN from
+the live stack (thread.sp 0xc2437de0 via Sv32 page-table walk
+from satp 0x824d3000; return chain klist_remove+0xb0 /
+schedule+0x60 / bus_remove_driver+0x68 / driver_unregister+0x38
+/ __platform_driver_probe+0xc8 / jh7110_pll_driver_init+0x2c /
+do_one_initcall+0xa0; disassembly confirms +0xb0 is the return
+after the schedule() call in the wait loop) with the waiter
+woken=0. klist_remove_waiters is EMPTY at every checkpoint
+100M-835M while the waiter's own next/prev still point at the
+head; the node (0xc25fb224) reads as all zeros and drv->p is
+NULL, so the refcount could NOT be read -- WHO holds the extra
+reference is the one open question. Attempt 17 passed the same
+initcall (bfq 39.36s -> serial8250 44.74s), so the hang is
+timing/state-dependent, not systematic per driver.
+Recommended fix (proposed diffs, NOT applied): Part A --
+RTL: V_IDLE trigger compares 16-bit to 16-bit
+(v_last_avail[15:0] != v_avail_idx, line 850); Status=0
+handler also clears v_avail_idx; bootloader writes Status=0
+(0x10001070) + QueueReady=0 (0x10001044) before handoff.
+Part B -- .config: disable CONFIG_CLK_STARFIVE_JH7110_PLL and
+_SYS (and the other JH7110 clock/pinctrl/reset drivers, none
+with DTB nodes); they are dead weight that each run the same
+register/unregister path. Re-test: rebuild bootloader hex,
+kernel Image and disk image; boot_check + bootload_check must
+still PASS; fresh boot to ~500M cycles (past the 450M stall
+point, ~10 x 5M segments, ~2h) with initcall_debug if
+available; PASS = serial8250/ttyS0 then virtio/[vda]/PMU/VFS
+lines. Falsifies: stall again after bfq (hang moved to the
+next probe-only driver -- systematic, needs a kernel
+driver-core investigation) or the device still in runaway at
+the first checkpoint after handoff.
+
+Verification + probe preparation (21 Nov 2026; Jayant: "Apply the
+fix and re-test", 21 Nov ~12:50 IST -- the fresh go for the ~20h
+probe). NOTE: the fix was ALREADY applied and verified on 18 Nov
+(Jayant: "Apply both parts and run the probe"); this task verified
+that state and prepared attempt 20 -- it did NOT re-apply anything
+and did NOT launch the probe (the parent launches from its own
+session; worker-session launches die when the worker ends).
+
+Part A + Part B confirmed IN the tree (read from the files, not
+assumed): src/big32_soc2.v:850 reads `(v_last_avail[15:0] !=
+v_avail_idx)`; the Status=0 handler (lines 1138-1148) contains
+`v_avail_idx <= 32'b0;`; os_programs/bootloader.s:122-124 has the
+quiesce writes (Status=0 to 0x10001070, QueueReady=0 to
+0x10001044). kernel/linux-6.6.52/.config: ZERO JH7110 entries =y
+(grep -c 'JH7110.*=y' = 0; PLL/SYS/PHY/pinctrl all "# ... is not
+set"; only JH7100/JH71X0 + ARCH/SOC_STARFIVE + DWMAC_STARFIVE +
+STARFIVE_WATCHDOG remain =y). Pre-fix originals are backed up in
+work/step34_fix2_backups/ (soc2.v 55,832 bytes, bootloader.s
+25,620 bytes, kboot_disk.bin.old 35,450,880 bytes,
+tb_kboot_ckpt34.vvp.old).
+
+Artifacts (all 18 Nov, nothing rebuilt except where noted):
+- soc2_hex/boot.hex: 8,109 bytes, md5
+  887706961f78c14a99ffbba9878fd13c (rebuilt 18:15 from the fixed
+  bootloader; re-assembled 21 Nov by boot_check.py -- md5
+  IDENTICAL before/after, so the 18:15 file is confirmed built
+  from the current bootloader.s).
+- kernel Image: 34,401,148 bytes, md5
+  f5ffba034a00fc8618c76955f25cf9e8 (built 18:09; build log
+  work/step34_fix2_kernel_build.log, MAKE_EXIT=0).
+- soc2_hex/kboot_disk.bin: 35,449,856 bytes, md5
+  32e7e58bd68f4c3fa769d88da2e929d3 (built 18:10). Verified 21 Nov:
+  BIMG header magic 0x474D4942, length 34,401,148, dest
+  0x80400000, start sector 2048; payload md5 == Image md5
+  (exact match); ext4 magic 0xEF53 at offset 1080.
+- sim/tb_kboot_ckpt34.vvp: 7,944,412 bytes, compiled 18:15 from
+  the fixed RTL. Confirmed from the binary itself: the
+  TB_DISK_BYTES .param record is 35,449,856 (exact new disk
+  size) and the disk array is sized 35,449,855..0.
+- DTB unchanged (soc2_hex/big32_kboot_10mhz_rootfs.dtb.txt,
+  4,506 bytes, 18 Nov 17:01; bootargs include initcall_debug).
+
+Gates (BOTH must pass before the probe -- both green on the
+current artifacts):
+- boot_check.py: the 18 Nov PASS left no log and its
+  sim/tb_soc2.vvp was dated 13 Nov (pre-fix RTL), so it was
+  re-run properly on 21 Nov: sim/tb_soc2.vvp recompiled from
+  the fixed RTL first (iverilog, ~225s, COMPILE OK, 7,863,246
+  bytes), then `python3 tools/boot_check.py` ->
+  `boot PASS (cycles=1624, s0=0, UART has 'BK')`, exit 0.
+  Log: work/step34_fix2_boot_check.log.
+- bootload_check.py: PASS on 18 Nov 18:45 on the final
+  artifacts -- `bootload PASS (cycles=15557657, s0=0, UART has
+  'LOKP00000000FFFFFFFF', wall=1576s)`, CHECK_EXIT=0
+  (work/step34_fix2_bootload_check.log; raw log
+  work/bootload_check_raw.log shows LOKP00000000FFFFFFFF,
+  HALTED: 1, CYCLES: 15557657). No artifact changed since, so
+  no re-run was needed. Note: bootload_check recompiles its own
+  sim/tb_bootload.vvp from the current RTL at run time, so this
+  PASS also proves the fixed RTL compiles and loads the 4 MiB
+  pattern byte-for-byte.
+Pre-flight 21 Nov: no sim running; disk 104G free (a 500M run
+banks ~100 checkpoints, ~17G -- fits comfortably).
+
+Attempt 20 PREPARED (not launched): checkpoint dir
+ckpt_step34_fix2/ (does not exist yet -- created by the runner),
+log kernel/boot_attempt20_bootload34.log, progress
+kernel/cont34_fix2_progress.log, watermark
+kernel/cont34_fix2_watermark.txt, runner
+tools/run_bootload34_fix2.sh (8,968 bytes, syntax-checked),
+watcher tools/step34_fix2_watch.sh (3,464 bytes,
+syntax-checked). 5M segments, CAP 500M cycles (kernel time
+~50s, past the 450M stall point; expected ~18-20h wall, NOT
+~2h -- the investigation's estimate was wrong). Finish
+criteria: "big32# " prompt, "Run /init", "Kernel panic",
+"HALTED: 1", or CAP REACHED (deliberate stop; the watcher does
+NOT relaunch on cap -- extend CAP_CYCLES in the runner to
+continue to the prompt from the newest checkpoint). NEW:
+runner-side empty-checkpoint guard -- after each segment all
+five files of the new set must exist and be non-empty, else the
+torn set is quarantined to work/ckpt_<N>M_empty_fix2/ and the
+segment retried from the previous complete checkpoint (max 3
+tries, then STOP exit 1). The old ckpt_step34/ and
+ckpt_step34_fix/ dirs are evidence and are never resumed.
+Launch (parent, from its own session, from ~/workspace/big32):
+  setsid nohup ./tools/run_bootload34_fix2.sh >> /tmp/bootload34_fix2_runner.out 2>&1 < /dev/null &
+  setsid nohup ./tools/step34_fix2_watch.sh >> /tmp/step34_fix2_watcher.out 2>&1 < /dev/null &
+then wait ~50s and verify runner + vvp + watcher are all alive.
+The hourly cron big32-cont170-check is DISABLED and still
+points at the old attempt-18 run -- the parent re-points it to
+the fix2 files (runner tools/run_bootload34_fix2.sh, log
+kernel/boot_attempt20_bootload34.log, progress
+kernel/cont34_fix2_progress.log, watermark
+kernel/cont34_fix2_watermark.txt, checkpoints
+ckpt_step34_fix2/) when the probe is launched.
+
+Attempt 20 OUTCOME -- CAP REACHED at 500M, run HEALTHY, prompt
+NOT reached (23 Nov 2026 ~06:25 IST / 00:55:55 UTC; log
+kernel/boot_attempt20_bootload34.log, progress
+kernel/cont34_fix2_progress.log). Launched 21 Nov 07:28:30 UTC
+by the parent; 100 x 5M segments, ~41.5h wall (slower than the
+~18-20h estimate -- ~25 min/segment). Final footer: CYCLES:
+500000000, HALTED: 0. No finish marker: no "big32# " prompt, no
+"Run /init", no "Kernel panic", no "HALTED: 1". The 450M stall
+point was PASSED: "io scheduler bfq registered" (kernel time
+40.385039s) is in the log, and the run continued cleanly to
+500M. Not wedged: REGS differ between every segment footer
+(e.g. 495M -> 500M: pc 3224022964 -> 3227767084, r1
+3259202512 -> 3259366784, and most other registers changed).
+Milestones reached: "unaligned accesses are fast" (misaligned-
+trap fix holding), bootconsole [ns16550a0] enabled, xor
+checksum measured (32regs_prefetch, 7 MB/sec), block layer +
+io schedulers (mq-deadline, kyber, bfq) registered. NOT yet
+reached: virtio-blk [vda], VFS root mount, "Freeing unused
+kernel image" -- the kernel is only at ~40.4s of kernel time,
+still in early initcall territory. One anomaly, not fatal:
+"watchdog: BUG: soft lockup - CPU#0 stuck for 22s! [swapper:1]"
+at kernel time 24.439s; the kernel continued past it and
+reached 40.385s, so it did not halt the boot. The runner
+stopped deliberately at the cap (CAP REACHED, 500000000) and
+the watcher did NOT relaunch -- the parent decides whether to
+extend CAP_CYCLES and continue from ckpt_step34_fix2/
+ckpt_500000000.done toward the prompt. Step 34 is therefore
+NOT done: the fixed bootloader demonstrably loads and runs the
+kernel past the old stall point, but the prompt is still
+ahead. This job (big32-cont170-check) was disabled on
+completion of this verdict.
+
+Attempt 20 EXTENSION OUTCOME -- PROMPT REACHED, STEP 34 DONE
+(25 Dec 2026 05:11:42 IST / 24 Dec 23:41:42 UTC; log
+kernel/boot_attempt20_bootload34.log, progress
+kernel/cont34_fix2_progress.log). Jayant approved extending the
+cap 500M -> 600M on 24 Dec 2026 and continuing to the prompt.
+The run resumed from the banked ckpt_500000000.done and
+finished in the 575M -> 580M segment, before the 600M cap:
+progress log records "segment done: 575000000 -> 580000000"
+then "STOP: finish criteria met (prompt in log) at 580000000".
+Final footer: CYCLES: 580000000, HALTED: 0; zero "Kernel
+panic", zero "HALTED: 1". Kernel lines DID appear after bfq
+(40.385039s): console [ttyS0] enabled at 46.120967s,
+virtio_blk virtio0 [vda] at 46.747599s/46.765250s, then
+EXT4-fs (vda) mounted and "VFS: Mounted root (ext4 filesystem)
+readonly on device 254:0" at 52.112758s/52.116699s, devtmpfs
+mounted 52.126400s, "Freeing unused kernel image (initmem)
+memory: 4148K" 52.390165s, and "[52.401431] Run /init as init
+process", followed by "big32 init: userspace is up (PID 1,
+RV32I, no libc)" and the "big32# " prompt (log lines
+1339-1342; the prompt shares its line with the testbench CKPT
+message for cycle 580000000). Not wedged: REGS differ between
+every segment footer (e.g. 570M -> 575M -> 580M footers all
+carry different register sets). Verdict: the kernel boots to
+userspace via the fixed Step 33 bootloader loading it from
+disk (no +KIMGBIN shortcut) -- Step 34 is DONE. No relaunch,
+no further cap extension, nothing pushed. The watcher job
+big32-cont170-check is to be disabled on this verdict.

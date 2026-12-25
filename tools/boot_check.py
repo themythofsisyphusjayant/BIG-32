@@ -3,11 +3,12 @@
 
 Assembles the bootloader (os_programs/bootloader.s) and the
 boot kernel (soc2_programs/boot_kernel.s), builds the DTB,
-then runs the soc2 testbench with the kernel as the virtio
-disk image (+DISKHEX: sector 0 = kernel words). The
-bootloader must load sectors 0-1 to 0x80010000, drop to the
-kernel in S-mode with a1=DTB, and the kernel must print 'B'
-+ 'K' via SBI putchar and shut down via SRST.
+then runs the soc2 testbench with a header+payload disk
+image (+DISKHEX: sector 0 = image header, sector 1 = the
+kernel; built by tools/mk_bootload_disk.py). The bootloader
+must read the header, load the payload sector to 0x80010000,
+drop to the kernel in S-mode with a1=DTB, and the kernel must
+print 'B' + 'K' via SBI putchar and shut down via SRST.
 
 Pass: halted==1, s0 (regs[8]) == 0, UART contains 'B' and
 'K' and does NOT contain '!' (the bootloader's fail flag).
@@ -40,6 +41,18 @@ def main():
         print(r.stdout, r.stderr)
         return 1
     print(r.stdout.strip())
+    # Disk image: header sector + kernel payload sector
+    # (Step 33: the bootloader reads the image header in
+    # sector 0; the raw kernel-as-disk layout is gone).
+    r = run(["python3", "tools/mk_bootload_disk.py",
+             "--program", "soc2_hex/boot_kernel.hex",
+             "--dest", "0x80010000", "--start", "1",
+             "--out", "soc2_hex/boot_disk.hex"])
+    if r.returncode != 0:
+        print("boot FAIL: disk build failed")
+        print(r.stdout, r.stderr)
+        return 1
+    print(r.stdout.strip())
     r = run(["dtc", "-I", "dts", "-O", "dtb", "os_programs/big32.dts",
              "-o", "soc2_hex/big32.dtb"])
     if r.returncode != 0:
@@ -53,7 +66,7 @@ def main():
             fh.write(f"{b:02x}\n")
     print(f"dtb: {len(blob)} bytes -> soc2_hex/big32.dtb")
     out = run(["vvp", "sim/tb_soc2.vvp", "+HEX=soc2_hex/boot.hex",
-               "+DISKHEX=soc2_hex/boot_kernel.hex",
+               "+DISKHEX=soc2_hex/boot_disk.hex",
                "+DTBFILE=soc2_hex/big32.dtb.txt", "+DTBOFF=131072"],
               timeout=300)
     regs = cycles = halted = None
